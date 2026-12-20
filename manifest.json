@@ -1,7 +1,7 @@
 {
   "id": "/label-studio-mvp/",
   "name": "Thermal Label Designer",
-  "short_name": "Label Designer",
+  "short_name": "Thermal Label Designer",
   "version": "1.1.0",
   "description": "Design, preview, save and print thermal labels: label size presets, text, QR and Code128 barcode elements, alignment and layering, undo/redo, layout templates, PNG export, local drafts and offline-first PWA.",
   "lang": "en-US",
