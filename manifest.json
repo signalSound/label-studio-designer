@@ -1,0 +1,23 @@
+{
+  "id": "/label-studio-mvp/",
+  "name": "Label Studio — Thermal Label Designer",
+  "short_name": "Label Studio",
+  "version": "1.1.0",
+  "description": "Design, preview, save and print thermal labels: label size presets, text, QR and Code128 barcode elements, alignment and layering, undo/redo, layout templates, PNG export, local drafts and offline-first PWA.",
+  "lang": "en-US",
+  "dir": "ltr",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f6f9",
+  "theme_color": "#1f6feb",
+  "categories": ["productivity", "business", "utilities"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icons/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
