@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Label Studio — Thermal Label Designer</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f6feb">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo-mark">▣</span>
+    <div>
+      <h1>Label Studio</h1>
+      <p>Thermal label designer · offline-first PWA · v1.1</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button id="btn-new" class="btn ghost" type="button">New</button>
+    <button id="btn-save" class="btn primary" type="button">Save draft</button>
+    <button id="btn-load" class="btn ghost" type="button">Load</button>
+    <button id="btn-undo" class="btn ghost" type="button" title="Undo (Ctrl/Cmd+Z)" disabled>Undo</button>
+    <button id="btn-redo" class="btn ghost" type="button" title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)" disabled>Redo</button>
+    <button id="btn-export-png" class="btn ghost" type="button">Export PNG</button>
+    <button id="btn-export-pdf" class="btn ghost" type="button">Export PDF</button>
+    <label class="copies-field">
+      <span>Copies</span>
+      <input id="print-copies" type="number" min="1" max="50" step="1" value="1">
+    </label>
+    <button id="btn-print" class="btn primary" type="button">Print label</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- Left panel: label settings + elements -->
+  <aside class="panel left-panel">
+    <section class="section">
+      <h2>Label size</h2>
+      <label class="field">
+        <span>Preset</span>
+        <select id="preset-select"></select>
+      </label>
+      <div class="row two-col">
+        <label class="field">
+          <span>Width (mm)</span>
+          <input id="label-width" type="number" min="10" max="200" step="0.5" value="100">
+        </label>
+        <label class="field">
+          <span>Height (mm)</span>
+          <input id="label-height" type="number" min="10" max="200" step="0.5" value="60">
+        </label>
+      </div>
+      <div class="row two-col">
+        <label class="field">
+          <span>Margin (mm)</span>
+          <input id="label-margin" type="number" min="0" max="20" step="0.5" value="3">
+        </label>
+        <label class="field">
+          <span>DPI</span>
+          <select id="label-dpi">
+            <option value="203">203 (standard)</option>
+            <option value="300">300 (high resolution)</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Layout template</h2>
+      <label class="field">
+        <span>Template</span>
+        <select id="template-select"></select>
+      </label>
+      <button id="btn-apply-template" class="btn small" type="button">Apply template</button>
+    </section>
+
+    <section class="section">
+      <h2>Elements</h2>
+      <div class="add-row">
+        <button id="add-text" class="btn small" type="button">+ Text</button>
+        <button id="add-qr" class="btn small" type="button">+ QR code</button>
+        <button id="add-barcode" class="btn small" type="button">+ Barcode</button>
+      </div>
+      <ul id="element-list" class="element-list"></ul>
+    </section>
+
+    <section class="section" id="inspector-section">
+      <h2>Inspector</h2>
+      <div id="inspector-empty" class="muted">Select an element on the canvas to edit it.</div>
+      <div id="inspector-body" class="hidden">
+        <label class="field">
+          <span>Caption / content</span>
+          <textarea id="el-content" rows="2"></textarea>
+        </label>
+        <div class="row two-col">
+          <label class="field">
+            <span>X (mm)</span>
+            <input id="el-x" type="number" min="0" step="0.5">
+          </label>
+          <label class="field">
+            <span>Y (mm)</span>
+            <input id="el-y" type="number" min="0" step="0.5">
+          </label>
+        </div>
+        <div class="row two-col">
+          <label class="field">
+            <span>W (mm)</span>
+            <input id="el-w" type="number" min="5" step="0.5">
+          </label>
+          <label class="field">
+            <span>H (mm)</span>
+            <input id="el-h" type="number" min="5" step="0.5">
+          </label>
+        </div>
+        <div id="text-props">
+          <div class="row two-col">
+            <label class="field">
+              <span>Font size (pt)</span>
+              <input id="el-font-size" type="number" min="6" max="72" step="1" value="12">
+            </label>
+            <label class="field">
+              <span>Align</span>
+              <select id="el-align">
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Weight</span>
+            <select id="el-bold">
+              <option value="normal">Regular</option>
+              <option value="bold">Bold</option>
+            </select>
+          </label>
+        </div>
+        <div id="barcode-props" class="hidden">
+          <label class="field checkbox-field">
+            <input id="el-show-text" type="checkbox" checked>
+            <span>Show human-readable text under barcode</span>
+          </label>
+        </div>
+
+        <div class="tool-group">
+          <span class="tool-label">Align to label</span>
+          <div class="tool-grid">
+            <button id="btn-align-left" class="btn small" type="button" title="Align left">⇤ Left</button>
+            <button id="btn-align-hcenter" class="btn small" type="button" title="Horizontal center">⇷ Center</button>
+            <button id="btn-align-right" class="btn small" type="button" title="Align right">Right ⇥</button>
+            <button id="btn-align-top" class="btn small" type="button" title="Align top">⇥ Top</button>
+            <button id="btn-align-vcenter" class="btn small" type="button" title="Vertical center">⇕ Middle</button>
+            <button id="btn-align-bottom" class="btn small" type="button" title="Align bottom">Bottom ⇤</button>
+          </div>
+        </div>
+
+        <div class="tool-group">
+          <span class="tool-label">Layer &amp; element</span>
+          <div class="tool-grid">
+            <button id="btn-layer-up" class="btn small" type="button">Bring forward</button>
+            <button id="btn-layer-down" class="btn small" type="button">Send backward</button>
+            <button id="btn-duplicate-el" class="btn small" type="button">Duplicate</button>
+            <button id="btn-delete-el" class="btn danger small" type="button">Delete element</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </aside>
+
+  <!-- Center: canvas preview -->
+  <section class="canvas-area">
+    <div class="canvas-scroll">
+      <canvas id="label-canvas" width="800" height="480"></canvas>
+    </div>
+    <p class="hint">Drag an element to move it. Select it to adjust position, size and content in the inspector.</p>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>All drafts are stored locally in your browser only. No account, no upload, no printer driver included.</span>
+</footer>
+
+<!-- Hidden print area: filled by app at print time -->
+<div id="print-root" class="hidden"></div>
+
+<script src="vendor/qrcode-generator.js"></script>
+<script src="vendor/code128.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
