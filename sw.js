@@ -1,0 +1,1 @@
+/home/user/Doubao/chats/38460997291823362/label-studio-store-package/sw.js
