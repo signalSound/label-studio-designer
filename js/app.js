@@ -1,5 +1,5 @@
-/* Label Studio v1.1 — thermal label designer (plain JS, no build step).
- * All drafts persist to localStorage only.
+/* Thermal Label Designer v1.3.1 — offline-first label designer (plain JS, no build step).
+ * Drafts and imported files are handled locally only.
  * QR generation: local MIT qrcode-generator. Code128: self-contained local encoder.
  */
 (function () {
@@ -7,9 +7,13 @@
 
   // ---------- Constants ----------
   const MM_PER_IN = 25.4;
-  const STORAGE_KEY = 'label-studio-mvp-draft-v1.1';
-  const LEGACY_STORAGE_KEY = 'label-studio-mvp-draft-v1';
+  const STORAGE_KEY = 'label-studio-mvp-draft-v1.2';
+  const LEGACY_STORAGE_KEYS = ['label-studio-mvp-draft-v1.1', 'label-studio-mvp-draft-v1'];
   const HISTORY_LIMIT = 50;
+  const APP_VERSION = '1.3.1';
+  const ELEMENT_KINDS = ['text', 'qr', 'barcode', 'serial', 'date'];
+  const MAX_PREVIEW_ROWS = 50;
+  const MAX_PREVIEW_COLS = 6;
 
   // Common thermal / shipping label presets. Sizes in mm.
   const PRESETS = [
@@ -26,8 +30,9 @@
   ];
 
   // ---------- State ----------
-  // Element: { id, kind: 'text'|'qr'|'barcode', content, x, y, w, h,
-  //            fontSize, align, bold, showText }
+  // Element: { id, kind, content, x, y, w, h, fontSize, align, bold, showText,
+  //            startNumber, step, digits, prefix, suffix, dateFormat, dateOffset,
+  //            color, backgroundColor }
   const state = {
     widthMm: 100,
     heightMm: 60,
@@ -35,7 +40,11 @@
     dpi: 203,
     elements: [],
     selectedId: null,
-    nextId: 1
+    nextId: 1,
+    // Batch CSV records: plain data, kept out of undo history and draft JSON.
+    // Each record: { fields: { headerName: cellValue } }
+    records: [],
+    recordHeaders: []
   };
 
   // ---------- DOM ----------
@@ -57,13 +66,34 @@
     fontSize: $('el-font-size'), align: $('el-align'), bold: $('el-bold'),
     textProps: $('text-props'),
     barcodeProps: $('barcode-props'),
+    serialProps: $('serial-props'),
+    dateProps: $('date-props'),
+    color: $('el-color'),
+    backgroundColor: $('el-background'),
+    startNumber: $('el-start-number'),
+    step: $('el-step'),
+    digits: $('el-digits'),
+    prefix: $('el-prefix'),
+    suffix: $('el-suffix'),
+    dateFormat: $('el-date-format'),
+    dateOffset: $('el-date-offset'),
     showText: $('el-show-text'),
     delete: $('btn-delete-el'),
     duplicate: $('btn-duplicate-el'),
     undo: $('btn-undo'),
     redo: $('btn-redo'),
     template: $('template-select'),
-    applyTemplate: $('btn-apply-template')
+    applyTemplate: $('btn-apply-template'),
+    importFile: $('import-json-file'),
+    csvFile: $('csv-file'),
+    btnImportCsv: $('btn-import-csv'),
+    btnClearRecords: $('btn-clear-records'),
+    batchStatus: $('batch-status'),
+    recordsWrap: $('records-wrap'),
+    recordsEmpty: $('records-empty'),
+    recordsMeta: $('records-meta'),
+    recordsTable: $('records-table'),
+    fieldChips: $('field-chips')
   };
 
   // ---------- Helpers ----------
@@ -79,8 +109,10 @@
 
   function round1(n) { return Math.round(n * 10) / 10; }
 
+  function pad2(n) { return String(n).padStart(2, '0'); }
+
   function normalizeElement(el) {
-    el.kind = ['text', 'qr', 'barcode'].includes(el.kind) ? el.kind : 'text';
+    el.kind = ELEMENT_KINDS.includes(el.kind) ? el.kind : 'text';
     el.content = String(el.content == null ? '' : el.content);
     el.x = Number(el.x) || 0;
     el.y = Number(el.y) || 0;
@@ -90,7 +122,160 @@
     el.align = ['left', 'center', 'right'].includes(el.align) ? el.align : 'left';
     el.bold = el.bold === 'bold' ? 'bold' : 'normal';
     if (typeof el.showText !== 'boolean') el.showText = true;
+
+    el.startNumber = Number(el.startNumber) || 1;
+    el.step = Number(el.step) || 1;
+    el.digits = Math.round(clamp(Number(el.digits) || 4, 1, 12));
+    el.prefix = String(el.prefix == null ? '' : el.prefix);
+    el.suffix = String(el.suffix == null ? '' : el.suffix);
+    el.dateFormat = ['YYYY-MM-DD', 'DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY年MM月DD日'].includes(el.dateFormat)
+      ? el.dateFormat : 'YYYY-MM-DD';
+    el.dateOffset = Number(el.dateOffset) || 0;
+    el.color = /^#[0-9a-fA-F]{6}$/.test(el.color) ? el.color : '#111111';
+    el.backgroundColor = /^#[0-9a-fA-F]{6}$/.test(el.backgroundColor) ? el.backgroundColor : '#ffffff';
     return el;
+  }
+
+  function serialText(el) {
+    const number = Number(el.startNumber) || 1;
+    const padded = String(number).padStart(el.digits, '0');
+    return String(el.prefix) + padded + String(el.suffix);
+  }
+
+  function dateText(el) {
+    const d = new Date();
+    d.setDate(d.getDate() + (Number(el.dateOffset) || 0));
+    const y = d.getFullYear();
+    const m = pad2(d.getMonth() + 1);
+    const day = pad2(d.getDate());
+    switch (el.dateFormat) {
+      case 'DD/MM/YYYY': return `${day}/${m}/${y}`;
+      case 'MM/DD/YYYY': return `${m}/${day}/${y}`;
+      case 'YYYY年MM月DD日': return `${y}年${m}月${day}日`;
+      default: return `${y}-${m}-${day}`;
+    }
+  }
+
+  function elementText(el) {
+    if (el.kind === 'serial') return serialText(el);
+    if (el.kind === 'date') return dateText(el);
+    return el.content;
+  }
+
+  // ---------- CSV batch records ----------
+  // Replace {fieldName} placeholders with matching CSV record values. Unknown
+  // placeholders are left untouched so the designer can spot a missing column.
+  function expandPlaceholders(text, record) {
+    if (text == null) return '';
+    return String(text).replace(/\{([^{}]+)\}/g, (match, rawName) => {
+      const name = rawName.trim();
+      if (record && Object.prototype.hasOwnProperty.call(record, name)) {
+        const v = record[name];
+        return v == null ? '' : String(v);
+      }
+      return match;
+    });
+  }
+
+  function serialTextForSlot(el, slotIndex) {
+    const number = (Number(el.startNumber) || 1) + (Number(slotIndex) || 0) * (Number(el.step) || 1);
+    const padded = String(number).padStart(el.digits, '0');
+    return String(el.prefix) + padded + String(el.suffix);
+  }
+
+  // Shallow copy of an element whose content/prefix/suffix are filled from one
+  // CSV record for one printed label slot (slotIndex drives serial increment).
+  function resolvedElement(el, record, slotIndex) {
+    const copy = Object.assign({}, el);
+    if (el.kind === 'serial') {
+      copy.content = expandPlaceholders(serialTextForSlot(el, slotIndex), record);
+    } else if (el.kind === 'date') {
+      copy.content = expandPlaceholders(dateText(el), record);
+    } else {
+      copy.content = expandPlaceholders(el.content, record);
+    }
+    return copy;
+  }
+
+  function previewRecord() {
+    return state.records.length ? state.records[0].fields : null;
+  }
+
+  // Records included in batch output. Only checked rows are processed; when
+  // nothing is checked the existing full-record behavior is preserved.
+  function activeRecords() {
+    const checked = state.records.filter((r) => r.selected);
+    return checked.length ? checked : state.records;
+  }
+
+  // Per-record copies are clamped to 1–50; invalid or missing values fall back to 1.
+  function clampCopies(value) {
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n)) return 1;
+    return Math.max(1, Math.min(50, n));
+  }
+
+  function detectDelimiter(line) {
+    const counts = { ',': 0, ';': 0, '\t': 0 };
+    for (const ch of line) { if (counts[ch] != null) counts[ch]++; }
+    const best = Object.keys(counts).reduce((a, b) => (counts[a] >= counts[b] ? a : b));
+    return counts[best] > 0 ? best : ',';
+  }
+
+  // RFC-4180 style row parser: quoted fields, doubled "" escapes, embedded
+  // commas/newlines, CRLF and lone CR line endings.
+  function parseCsvRows(text, delim) {
+    const rows = [];
+    let row = [], field = '', inQuotes = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') { field += '"'; i++; }
+          else inQuotes = false;
+        } else { field += ch; }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === delim) {
+        row.push(field); field = '';
+      } else if (ch === '\n') {
+        row.push(field); rows.push(row); row = []; field = '';
+      } else if (ch === '\r') {
+        row.push(field); rows.push(row); row = []; field = '';
+        if (text[i + 1] === '\n') i++;
+      } else {
+        field += ch;
+      }
+    }
+    if (field.length || row.length) { row.push(field); rows.push(row); }
+    return rows;
+  }
+
+  function normalizeHeader(raw, index, used) {
+    const base = String(raw == null ? '' : raw).trim() || ('field' + (index + 1));
+    let name = base, n = 2;
+    while (used.has(name)) { name = base + '_' + n; n++; }
+    used.add(name);
+    return name;
+  }
+
+  function parseCsv(text) {
+    let input = String(text == null ? '' : text);
+    if (input.charCodeAt(0) === 0xFEFF) input = input.slice(1); // strip UTF-8 BOM
+    if (!input.trim()) return { headers: [], records: [] };
+    const firstLine = input.split(/\r?\n/, 1)[0] || '';
+    const delim = detectDelimiter(firstLine);
+    const rows = parseCsvRows(input, delim)
+      .filter((r) => r.some((c) => String(c).trim() !== ''));
+    if (!rows.length) return { headers: [], records: [] };
+    const used = new Set();
+    const headers = rows[0].map((h, i) => normalizeHeader(h, i, used));
+    const records = rows.slice(1).map((cells) => {
+      const fields = {};
+      headers.forEach((h, i) => { fields[h] = cells[i] == null ? '' : String(cells[i]); });
+      return { fields, selected: true, copies: 1 };
+    });
+    return { headers, records };
   }
 
   // ---------- History (undo / redo) ----------
@@ -264,6 +449,65 @@
           }
         ];
       }
+    },
+    {
+      id: 'shipping',
+      name: 'Shipping parcel',
+      build(m, W, H) {
+        const cw = W - 2 * m;
+        const ch = H - 2 * m;
+        const lineH = Math.max(7, ch / 6);
+        const qrSize = Math.min(cw * 0.34, ch * 0.32);
+        return [
+          { kind: 'text', content: 'Receiver Name', x: m, y: m, w: cw - qrSize - 4, h: lineH, fontSize: 13, align: 'left', bold: 'bold' },
+          { kind: 'text', content: '123 Example Street', x: m, y: m + lineH, w: cw - qrSize - 4, h: lineH, fontSize: 11, align: 'left', bold: 'normal' },
+          { kind: 'text', content: 'Springfield, ST 01234', x: m, y: m + lineH * 2, w: cw - qrSize - 4, h: lineH, fontSize: 11, align: 'left', bold: 'normal' },
+          { kind: 'qr', content: 'https://example.com/parcel', x: W - m - qrSize, y: m, w: qrSize, h: qrSize },
+          { kind: 'barcode', content: 'SHP-000123456789', x: m, y: m + ch * 0.62, w: cw, h: Math.max(10, ch * 0.28), showText: true }
+        ];
+      }
+    },
+    {
+      id: 'product-label',
+      name: 'Product price label',
+      build(m, W, H) {
+        const cw = W - 2 * m;
+        const ch = H - 2 * m;
+        return [
+          { kind: 'text', content: 'Product Name', x: m, y: m, w: cw, h: Math.max(7, ch * 0.28), fontSize: 12, align: 'left', bold: 'bold' },
+          { kind: 'text', content: '$ 19.90', x: m, y: m + ch * 0.3, w: cw * 0.55, h: Math.max(7, ch * 0.24), fontSize: 15, align: 'left', bold: 'bold' },
+          { kind: 'serial', startNumber: 1, step: 1, digits: 4, prefix: 'SKU-', suffix: '', x: m, y: m + ch * 0.62, w: cw * 0.55, h: Math.max(7, ch * 0.2) },
+          { kind: 'barcode', content: '123456789012', x: m + cw * 0.6, y: m + ch * 0.58, w: cw * 0.4, h: Math.max(9, ch * 0.3), showText: true }
+        ];
+      }
+    },
+    {
+      id: 'shelf-location',
+      name: 'Warehouse shelf',
+      build(m, W, H) {
+        const cw = W - 2 * m;
+        const ch = H - 2 * m;
+        const qrSize = Math.min(cw * 0.36, ch * 0.5);
+        return [
+          { kind: 'text', content: 'A-01-03', x: m, y: m, w: cw - qrSize - 4, h: Math.max(8, ch * 0.32), fontSize: 15, align: 'left', bold: 'bold' },
+          { kind: 'text', content: 'Shelf location', x: m, y: m + ch * 0.38, w: cw - qrSize - 4, h: Math.max(7, ch * 0.22), fontSize: 11, align: 'left', bold: 'normal' },
+          { kind: 'qr', content: 'A-01-03', x: W - m - qrSize, y: m + ch * 0.1, w: qrSize, h: qrSize }
+        ];
+      }
+    },
+    {
+      id: 'asset-tag',
+      name: 'Asset tag',
+      build(m, W, H) {
+        const cw = W - 2 * m;
+        const ch = H - 2 * m;
+        return [
+          { kind: 'text', content: 'ASSET TAG', x: m, y: m, w: cw, h: Math.max(7, ch * 0.24), fontSize: 13, align: 'left', bold: 'bold' },
+          { kind: 'serial', startNumber: 1, step: 1, digits: 5, prefix: 'AST-', suffix: '', x: m, y: m + ch * 0.3, w: cw * 0.55, h: Math.max(7, ch * 0.2) },
+          { kind: 'date', dateFormat: 'YYYY-MM-DD', dateOffset: 0, x: m, y: m + ch * 0.58, w: cw * 0.55, h: Math.max(7, ch * 0.18) },
+          { kind: 'barcode', content: 'AST-00001', x: m + cw * 0.6, y: m + ch * 0.52, w: cw * 0.4, h: Math.max(9, ch * 0.3), showText: true }
+        ];
+      }
     }
   ];
 
@@ -291,15 +535,24 @@
   // ---------- Elements ----------
   function makeElement(kind, overrides) {
     const defaults = {
-      content: kind === 'text' ? 'Label text' : kind === 'qr' ? 'https://example.com' : '1234567890',
+      content: kind === 'text' ? 'Label text' : kind === 'qr' ? 'https://example.com' : kind === 'barcode' ? '1234567890' : '',
       x: state.marginMm + 5,
       y: state.marginMm + 5,
-      w: kind === 'text' ? 60 : 25,
-      h: kind === 'text' ? 12 : 25,
+      w: kind === 'text' || kind === 'serial' || kind === 'date' ? 60 : 25,
+      h: kind === 'text' || kind === 'serial' || kind === 'date' ? 12 : 25,
       fontSize: 12,
       align: 'left',
       bold: 'normal',
-      showText: true
+      showText: true,
+      startNumber: 1,
+      step: 1,
+      digits: 4,
+      prefix: kind === 'serial' ? 'SN-' : '',
+      suffix: '',
+      dateFormat: 'YYYY-MM-DD',
+      dateOffset: 0,
+      color: '#111111',
+      backgroundColor: '#ffffff'
     };
     return normalizeElement(Object.assign({ id: uid(), kind: kind }, defaults, overrides || {}));
   }
@@ -424,11 +677,14 @@
   }
 
   function drawElement(el, r) {
+    const resolved = resolvedElement(el, previewRecord(), 0);
     const p = mmToCanvasPx(el.x, el.y);
     const wPx = el.w * r.scale, hPx = el.h * r.scale;
 
-    if (el.kind === 'text') {
-      ctx.fillStyle = '#111';
+    if (['text', 'serial', 'date'].includes(el.kind)) {
+      ctx.fillStyle = el.backgroundColor;
+      ctx.fillRect(p.x, p.y, wPx, hPx);
+      ctx.fillStyle = el.color;
       const fontPx = Math.max(6, el.fontSize * (r.scale / 3.78));
       const weight = el.bold === 'bold' ? '700' : '400';
       ctx.font = `${weight} ${fontPx}px -apple-system, "Segoe UI", Arial, sans-serif`;
@@ -437,11 +693,11 @@
       let tx = p.x;
       if (el.align === 'center') tx = p.x + wPx / 2;
       if (el.align === 'right') tx = p.x + wPx;
-      wrapText(el.content, tx, p.y, wPx, fontPx * 1.25);
+      wrapText(resolved.content, tx, p.y, wPx, fontPx * 1.25);
     } else if (el.kind === 'qr') {
-      drawQr(el, p.x, p.y, wPx, hPx);
+      drawQr(resolved, p.x, p.y, wPx, hPx);
     } else {
-      drawBarcode(ctx, el, p.x, p.y, wPx, hPx);
+      drawBarcode(ctx, resolved, p.x, p.y, wPx, hPx);
     }
   }
 
@@ -542,6 +798,14 @@
   }
 
   // ---------- Element list ----------
+  function kindLabel(kind) {
+    if (kind === 'qr') return 'QR';
+    if (kind === 'barcode') return 'Barcode';
+    if (kind === 'serial') return 'Serial';
+    if (kind === 'date') return 'Date';
+    return 'Text';
+  }
+
   function renderElementList() {
     els.list.innerHTML = '';
     state.elements.forEach((el) => {
@@ -549,10 +813,10 @@
       if (el.id === state.selectedId) li.classList.add('active');
       const kind = document.createElement('span');
       kind.className = 'el-kind';
-      kind.textContent = el.kind === 'text' ? 'Text' : el.kind === 'qr' ? 'QR' : 'Barcode';
+      kind.textContent = kindLabel(el.kind);
       const label = document.createElement('span');
       label.className = 'el-label';
-      label.textContent = el.content || '(empty)';
+      label.textContent = elementText(el) || '(empty)';
       li.appendChild(kind);
       li.appendChild(label);
       li.addEventListener('click', () => { state.selectedId = el.id; render(); });
@@ -571,7 +835,7 @@
     els.inspectorEmpty.classList.add('hidden');
     els.inspectorBody.classList.remove('hidden');
 
-    els.content.value = sel.content;
+    els.content.value = elementText(sel);
     els.x.value = round1(sel.x);
     els.y.value = round1(sel.y);
     els.w.value = round1(sel.w);
@@ -580,8 +844,21 @@
     els.align.value = sel.align;
     els.bold.value = sel.bold;
     els.showText.checked = !!sel.showText;
+    els.color.value = sel.color;
+    els.backgroundColor.value = sel.backgroundColor;
+    els.startNumber.value = sel.startNumber;
+    els.step.value = sel.step;
+    els.digits.value = sel.digits;
+    els.prefix.value = sel.prefix;
+    els.suffix.value = sel.suffix;
+    els.dateFormat.value = sel.dateFormat;
+    els.dateOffset.value = sel.dateOffset;
 
-    els.textProps.style.display = sel.kind === 'text' ? '' : 'none';
+    const contentField = els.content.closest('.field');
+    if (contentField) contentField.style.display = ['serial', 'date'].includes(sel.kind) ? 'none' : '';
+    els.textProps.style.display = ['text', 'serial', 'date'].includes(sel.kind) ? '' : 'none';
+    els.serialProps.style.display = sel.kind === 'serial' ? '' : 'none';
+    els.dateProps.style.display = sel.kind === 'date' ? '' : 'none';
     els.barcodeProps.style.display = sel.kind === 'barcode' ? '' : 'none';
   }
 
@@ -596,7 +873,16 @@
       [els.h, (v, s) => { s.h = Math.max(5, Number(v) || 5); }],
       [els.fontSize, (v, s) => { s.fontSize = Number(v) || 12; }],
       [els.align, (v, s) => { s.align = v; }],
-      [els.bold, (v, s) => { s.bold = v; }]
+      [els.bold, (v, s) => { s.bold = v; }],
+      [els.color, (v, s) => { s.color = v; }],
+      [els.backgroundColor, (v, s) => { s.backgroundColor = v; }],
+      [els.startNumber, (v, s) => { s.startNumber = Number(v) || 1; }],
+      [els.step, (v, s) => { s.step = Number(v) || 1; }],
+      [els.digits, (v, s) => { s.digits = Math.round(clamp(Number(v) || 4, 1, 12)); }],
+      [els.prefix, (v, s) => { s.prefix = v; }],
+      [els.suffix, (v, s) => { s.suffix = v; }],
+      [els.dateFormat, (v, s) => { s.dateFormat = v; }],
+      [els.dateOffset, (v, s) => { s.dateOffset = Number(v) || 0; }]
     ];
     updaters.forEach(([input, apply]) => {
       input.addEventListener('focus', () => { pendingSnapshot = snapshot(); });
@@ -721,12 +1007,39 @@
   }
 
   // ---------- Persistence ----------
-  function saveDraft() {
-    const payload = {
+  function draftPayload() {
+    return {
+      app: 'thermal-label-designer',
+      version: APP_VERSION,
+      savedAt: new Date().toISOString(),
       widthMm: state.widthMm, heightMm: state.heightMm, marginMm: state.marginMm,
       dpi: state.dpi, elements: state.elements, nextId: state.nextId
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  }
+
+  function applyDraftData(data, fromFile) {
+    if (!data || typeof data !== 'object') throw new Error('Invalid draft file.');
+    state.widthMm = Number(data.widthMm) || 100;
+    state.heightMm = Number(data.heightMm) || 60;
+    state.marginMm = Number(data.marginMm) || 3;
+    state.dpi = Number(data.dpi) || 203;
+    state.elements = (Array.isArray(data.elements) ? data.elements : []).map(normalizeElement);
+    state.nextId = Number(data.nextId) || state.elements.length + 1;
+    state.selectedId = null;
+    // Batch CSV records are working data only: a loaded draft starts clean.
+    state.records = [];
+    state.recordHeaders = [];
+    renderRecordsPanel();
+    els.width.value = state.widthMm;
+    els.height.value = state.heightMm;
+    els.margin.value = state.marginMm;
+    els.dpi.value = state.dpi;
+    render();
+    flash(fromFile ? 'JSON draft imported.' : 'Draft loaded.');
+  }
+
+  function saveDraft() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(draftPayload()));
     flash('Draft saved locally.');
   }
 
@@ -734,36 +1047,203 @@
     let raw = localStorage.getItem(STORAGE_KEY);
     let migrated = false;
     if (!raw) {
-      raw = localStorage.getItem(LEGACY_STORAGE_KEY);
-      migrated = !!raw;
+      for (const key of LEGACY_STORAGE_KEYS) {
+        raw = localStorage.getItem(key);
+        if (raw) { migrated = true; break; }
+      }
     }
     if (!raw) { flash('No saved draft found.'); return; }
     try {
       const data = JSON.parse(raw);
-      state.widthMm = data.widthMm; state.heightMm = data.heightMm;
-      state.marginMm = data.marginMm; state.dpi = data.dpi;
-      state.elements = (data.elements || []).map(normalizeElement);
-      state.nextId = data.nextId || 1;
-      state.selectedId = null;
-      els.width.value = state.widthMm; els.height.value = state.heightMm;
-      els.margin.value = state.marginMm; els.dpi.value = state.dpi;
+      applyDraftData(data, false);
       if (migrated) localStorage.setItem(STORAGE_KEY, raw);
-      render();
-      flash(migrated ? 'Draft migrated from the previous version and loaded.' : 'Draft loaded.');
     } catch (err) {
       flash('Could not load draft: ' + err.message);
     }
+  }
+
+  function exportDraftJson() {
+    const payload = draftPayload();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'label-draft-' + timestamp() + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    flash('Draft JSON exported.');
+  }
+
+  function importDraftJson(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        pushHistory();
+        applyDraftData(JSON.parse(String(reader.result || '')), true);
+      } catch (err) {
+        flash('Could not import JSON: ' + err.message);
+      }
+    };
+    reader.readAsText(file);
   }
 
   function newDraft() {
     if (!confirm('Start a new blank label? Unsaved changes will be lost.')) return;
     pushHistory();
     state.elements = []; state.selectedId = null; state.nextId = 1;
+    state.records = []; state.recordHeaders = [];
+    renderRecordsPanel();
     render();
   }
 
+  // ---------- Batch records panel ----------
+  function renderRecordsPanel() {
+    const count = state.records.length;
+    els.btnClearRecords.disabled = count === 0;
+    els.fieldChips.innerHTML = '';
+    if (!count) {
+      els.recordsWrap.classList.add('hidden');
+      els.recordsEmpty.classList.remove('hidden');
+      els.recordsTable.innerHTML = '';
+      els.fieldChips.innerHTML = '';
+      return;
+    }
+    els.recordsEmpty.classList.add('hidden');
+    els.recordsWrap.classList.remove('hidden');
+    const active = activeRecords();
+    const totalLabels = active.reduce((sum, r) => sum + clampCopies(r.copies), 0);
+    els.batchStatus.textContent = active.length + ' of ' + count + ' record(s) selected; row Copies sets how many labels each record produces (' + totalLabels + ' label(s) total).';
+    els.recordsMeta.textContent = 'Columns: ' + state.recordHeaders.join(', ') +
+      (state.records.length > MAX_PREVIEW_ROWS ? ' · showing first ' + MAX_PREVIEW_ROWS + ' rows' : '');
+
+    state.recordHeaders.forEach((h) => {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.textContent = '{' + h + '}';
+      els.fieldChips.appendChild(chip);
+    });
+
+    const cols = state.recordHeaders.slice(0, MAX_PREVIEW_COLS);
+    const rows = state.records.slice(0, MAX_PREVIEW_ROWS);
+    els.recordsTable.innerHTML = '';
+
+    const allSelected = state.records.every((r) => r.selected);
+    const someSelected = state.records.some((r) => r.selected);
+
+    const thead = document.createElement('tr');
+    const headChkCell = document.createElement('th');
+    const headChk = document.createElement('input');
+    headChk.type = 'checkbox';
+    headChk.title = 'Select all records';
+    headChk.checked = allSelected;
+    headChk.indeterminate = !allSelected && someSelected;
+    headChk.addEventListener('change', () => {
+      state.records.forEach((r) => { r.selected = headChk.checked; });
+      renderRecordsPanel();
+    });
+    headChkCell.appendChild(headChk);
+    thead.appendChild(headChkCell);
+    const copiesHead = document.createElement('th');
+    copiesHead.textContent = 'Copies';
+    copiesHead.title = 'Labels produced for this record (1–50)';
+    thead.appendChild(copiesHead);
+    cols.forEach((h) => {
+      const th = document.createElement('th');
+      th.textContent = h;
+      thead.appendChild(th);
+    });
+    els.recordsTable.appendChild(thead);
+
+    rows.forEach((rec) => {
+      const tr = document.createElement('tr');
+      const chkCell = document.createElement('td');
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.title = 'Include this record in batch output';
+      chk.checked = rec.selected;
+      chk.addEventListener('change', () => {
+        rec.selected = chk.checked;
+        renderRecordsPanel();
+      });
+      chkCell.appendChild(chk);
+      tr.appendChild(chkCell);
+
+      const copiesCell = document.createElement('td');
+      const copiesInput = document.createElement('input');
+      copiesInput.type = 'number';
+      copiesInput.min = '1';
+      copiesInput.max = '50';
+      copiesInput.step = '1';
+      copiesInput.className = 'row-copies';
+      copiesInput.title = 'Copies for this record (1–50)';
+      copiesInput.value = clampCopies(rec.copies);
+      copiesInput.addEventListener('change', () => {
+        rec.copies = clampCopies(copiesInput.value);
+        renderRecordsPanel();
+      });
+      copiesCell.appendChild(copiesInput);
+      tr.appendChild(copiesCell);
+
+      cols.forEach((h) => {
+        const td = document.createElement('td');
+        td.textContent = rec.fields[h] == null ? '' : String(rec.fields[h]);
+        td.title = td.textContent;
+        tr.appendChild(td);
+      });
+      els.recordsTable.appendChild(tr);
+    });
+  }
+
+  // Decode CSV bytes: UTF-8 (with or without BOM) first; Chinese Windows /
+  // WPS often export CSV as GBK, so fall back to GBK when UTF-8 is invalid.
+  function decodeCsvBytes(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let start = 0;
+    if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) start = 3;
+    const slice = bytes.subarray(start);
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(slice);
+    } catch (e) {
+      try {
+        return new TextDecoder('gbk').decode(slice);
+      } catch (e2) {
+        return new TextDecoder('utf-8').decode(slice);
+      }
+    }
+  }
+
+  function importCsvFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = parseCsv(decodeCsvBytes(reader.result));
+        if (!parsed.headers.length) { flash('CSV has no header row.'); return; }
+        state.recordHeaders = parsed.headers;
+        state.records = parsed.records;
+        renderRecordsPanel();
+        render();
+        flash('Loaded ' + state.records.length + ' record(s) from CSV.');
+      } catch (err) {
+        flash('Could not read CSV: ' + err.message);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function clearRecords() {
+    state.records = [];
+    state.recordHeaders = [];
+    renderRecordsPanel();
+    render();
+    flash('Batch records cleared.');
+  }
+
   // ---------- Export / Print ----------
-  function renderPrintCanvas() {
+  function renderPrintCanvas(record, slotIndex) {
     const pxPerMm = state.dpi / MM_PER_IN;
     const wPx = Math.round(state.widthMm * pxPerMm);
     const hPx = Math.round(state.heightMm * pxPerMm);
@@ -774,10 +1254,13 @@
     octx.fillRect(0, 0, wPx, hPx);
 
     state.elements.forEach((el) => {
+      const resolved = resolvedElement(el, record, slotIndex);
       const x = el.x * pxPerMm, y = el.y * pxPerMm;
       const w = el.w * pxPerMm, h = el.h * pxPerMm;
-      if (el.kind === 'text') {
-        octx.fillStyle = '#111';
+      if (['text', 'serial', 'date'].includes(el.kind)) {
+        octx.fillStyle = el.backgroundColor;
+        octx.fillRect(x, y, w, h);
+        octx.fillStyle = el.color;
         const fontPx = Math.max(6, (el.fontSize * pxPerMm) / 2.835);
         const weight = el.bold === 'bold' ? '700' : '400';
         octx.font = `${weight} ${fontPx}px -apple-system, "Segoe UI", Arial, sans-serif`;
@@ -786,11 +1269,11 @@
         let tx = x;
         if (el.align === 'center') tx = x + w / 2;
         if (el.align === 'right') tx = x + w;
-        wrapPrintText(octx, el.content, tx, y, w, fontPx * 1.25);
+        wrapPrintText(octx, resolved.content, tx, y, w, fontPx * 1.25);
       } else if (el.kind === 'qr') {
         try {
           const qr = qrcode(0, 'M');
-          qr.addData(el.content || ''); qr.make();
+          qr.addData(resolved.content || ''); qr.make();
           const modules = qr.getModuleCount();
           const size = Math.min(w, h);
           const ox = x + (w - size) / 2, oy = y + (h - size) / 2;
@@ -803,7 +1286,7 @@
           }
         } catch (err) { /* skip invalid QR on print canvas */ }
       } else {
-        drawBarcode(octx, el, x, y, w, h);
+        drawBarcode(octx, resolved, x, y, w, h);
       }
     });
     return off;
@@ -831,13 +1314,26 @@
     let copies = Number(els.copies.value) || 1;
     copies = Math.max(1, Math.min(50, Math.round(copies)));
     els.copies.value = copies;
-    for (let i = 0; i < copies; i++) {
+    const addLabel = (record, slotIndex) => {
       const wrap = document.createElement('div');
       wrap.className = 'print-label';
       wrap.style.setProperty('--print-w', state.widthMm + 'mm');
       wrap.style.setProperty('--print-h', state.heightMm + 'mm');
-      wrap.appendChild(renderPrintCanvas());
+      wrap.appendChild(renderPrintCanvas(record, slotIndex));
       root.appendChild(wrap);
+    };
+    let slot = 0;
+    if (state.records.length) {
+      // Each selected record produces its own row-copies count of labels; the
+      // global Copies input multiplies that count for the whole batch.
+      activeRecords().forEach((rec) => {
+        const rowCopies = clampCopies(rec.copies);
+        for (let i = 0; i < copies; i++) {
+          for (let c = 0; c < rowCopies; c++) { addLabel(rec.fields, slot); slot++; }
+        }
+      });
+    } else {
+      for (let i = 0; i < copies; i++) { addLabel(null, i); }
     }
   }
 
@@ -859,20 +1355,73 @@
       p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
   }
 
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // Local CSV template/sample. The file stores field values only; row selection
+  // and per-record copies are interface state and are never written to CSV.
+  const CSV_TEMPLATE_HEADERS = ['ProductName', 'SKU', 'Barcode', 'QRLink', 'Price', 'Note'];
+  const CSV_SAMPLE_ROWS = [
+    ['Apple, Red', 'SKU-001', '1234567890', 'https://example.com/labels/sku-001', '1.99', 'Fresh, crisp apples'],
+    ['Banana', 'SKU-002', '2345678901', 'https://example.com/labels/sku-002', '0.99', 'Yellow fruit'],
+    ['Grape "Sweet"', 'SKU-003', '3456789012', 'https://example.com/labels/sku-003', '2.49', 'Seedless bunch']
+  ];
+
+  function csvEscapeCell(value) {
+    const s = String(value == null ? '' : value);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  function buildCsv(rows) {
+    return rows.map((cells) => cells.map(csvEscapeCell).join(',')).join('\r\n');
+  }
+
+  function downloadCsv(filename, rows) {
+    const csv = '﻿' + buildCsv(rows); // BOM so Excel opens UTF-8 correctly.
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    downloadBlob(blob, filename);
+  }
+
   function exportPng() {
-    const off = renderPrintCanvas();
+    if (state.records.length) { exportBatchPng(); return; }
+    const off = renderPrintCanvas(null, 0);
     off.toBlob((blob) => {
       if (!blob) { flash('PNG export failed.'); return; }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'label-' + timestamp() + '.png';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      flash('PNG exported.');
+      downloadBlob(blob, 'label-' + timestamp() + '.png');
     }, 'image/png');
+  }
+
+  // One PNG per produced label (including each record's row copies); staggered
+  // downloads stay inside the browser's local download pipeline. No file system
+  // or printer queue access.
+  function exportBatchPng() {
+    const ts = timestamp();
+    const entries = [];
+    activeRecords().forEach((rec) => {
+      const rowCopies = clampCopies(rec.copies);
+      for (let c = 0; c < rowCopies; c++) entries.push(rec);
+    });
+    const total = entries.length;
+    const next = (index) => {
+      if (index >= total) { flash('Exported ' + total + ' PNG labels.'); return; }
+      const off = renderPrintCanvas(entries[index].fields, index);
+      off.toBlob((blob) => {
+        if (blob) {
+          const seq = String(index + 1).padStart(3, '0');
+          downloadBlob(blob, 'label-record-' + seq + '-' + ts + '.png');
+        }
+        setTimeout(() => next(index + 1), 120);
+      }, 'image/png');
+    };
+    next(0);
   }
 
   // ---------- Toast ----------
@@ -901,9 +1450,26 @@
     $('add-text').addEventListener('click', () => addElement('text'));
     $('add-qr').addEventListener('click', () => addElement('qr'));
     $('add-barcode').addEventListener('click', () => addElement('barcode'));
+    $('add-serial').addEventListener('click', () => addElement('serial'));
+    $('add-date').addEventListener('click', () => addElement('date'));
     $('btn-save').addEventListener('click', saveDraft);
     $('btn-load').addEventListener('click', loadDraft);
+    $('btn-export-json').addEventListener('click', exportDraftJson);
+    $('btn-import-json').addEventListener('click', () => els.importFile.click());
+    els.importFile.addEventListener('change', () => importDraftJson(els.importFile.files[0]));
     $('btn-new').addEventListener('click', newDraft);
+    els.btnImportCsv.addEventListener('click', () => els.csvFile.click());
+    els.csvFile.addEventListener('change', () => {
+      importCsvFile(els.csvFile.files[0]);
+      els.csvFile.value = '';
+    });
+    els.btnClearRecords.addEventListener('click', clearRecords);
+    $('btn-download-template').addEventListener('click', () => {
+      downloadCsv('label-csv-template.csv', [CSV_TEMPLATE_HEADERS]);
+    });
+    $('btn-download-sample').addEventListener('click', () => {
+      downloadCsv('label-csv-sample.csv', [CSV_TEMPLATE_HEADERS, ...CSV_SAMPLE_ROWS]);
+    });
     $('btn-print').addEventListener('click', printLabel);
     $('btn-export-pdf').addEventListener('click', exportPdf);
     $('btn-export-png').addEventListener('click', exportPng);
@@ -941,6 +1507,57 @@
 
     updateHistoryButtons();
     render();
+
+    // Local test hook: no network access, exposes pure parsing helpers for
+    // headless acceptance checks. Not used by the UI workflow.
+    window.__labelStudioTest = {
+      parseCsv,
+      decodeCsvBytes,
+      expandPlaceholders,
+      recordCount: () => state.records.length,
+      elementCount: () => state.elements.length,
+      // Rendering probes for headless acceptance; do not open the print dialog.
+      renderLabel: (record, slot) => {
+        const c = renderPrintCanvas(record, slot);
+        return { width: c.width, height: c.height };
+      },
+      prepareLabels: () => {
+        preparePrint();
+        return document.querySelectorAll('#print-root .print-label').length;
+      },
+      loadRecords: (csvText) => {
+        const parsed = parseCsv(csvText);
+        state.recordHeaders = parsed.headers;
+        state.records = parsed.records;
+        renderRecordsPanel();
+        render();
+        return state.records.length;
+      },
+      loadDraftJson: (jsonText) => {
+        applyDraftData(JSON.parse(String(jsonText || '')), true);
+        return state.records.length;
+      },
+      activeCount: () => activeRecords().length,
+      setRecordSelected: (index, selected) => {
+        if (state.records[index]) state.records[index].selected = !!selected;
+        renderRecordsPanel();
+        return activeRecords().length;
+      },
+      selectAll: (selected) => {
+        state.records.forEach((r) => { r.selected = !!selected; });
+        renderRecordsPanel();
+        return activeRecords().length;
+      },
+      setRecordCopies: (index, copies) => {
+        if (state.records[index]) state.records[index].copies = clampCopies(copies);
+        renderRecordsPanel();
+        return state.records[index] ? state.records[index].copies : 0;
+      },
+      recordCopies: (index) => (state.records[index] ? state.records[index].copies : 0),
+      activeLabelCount: () => activeRecords().reduce((sum, r) => sum + clampCopies(r.copies), 0),
+      templateCsv: () => buildCsv([CSV_TEMPLATE_HEADERS]),
+      sampleCsv: () => buildCsv([CSV_TEMPLATE_HEADERS, ...CSV_SAMPLE_ROWS])
+    };
   }
 
   document.addEventListener('DOMContentLoaded', init);
