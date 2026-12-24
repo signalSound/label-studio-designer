@@ -15,23 +15,32 @@
   <div class="brand">
     <span class="logo-mark">▣</span>
     <div>
-      <h1>Label Designer</h1>
-      <p>Thermal label designer · offline-first PWA · v1.1</p>
+      <h1>Thermal Label Designer</h1>
+      <p>Offline-first thermal and shipping label designer · v1.3</p>
     </div>
   </div>
   <div class="topbar-actions">
-    <button id="btn-new" class="btn ghost" type="button">New</button>
-    <button id="btn-save" class="btn primary" type="button">Save draft</button>
-    <button id="btn-load" class="btn ghost" type="button">Load</button>
-    <button id="btn-undo" class="btn ghost" type="button" title="Undo (Ctrl/Cmd+Z)" disabled>Undo</button>
-    <button id="btn-redo" class="btn ghost" type="button" title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)" disabled>Redo</button>
-    <button id="btn-export-png" class="btn ghost" type="button">Export PNG</button>
-    <button id="btn-export-pdf" class="btn ghost" type="button">Export PDF</button>
-    <label class="copies-field">
-      <span>Copies</span>
-      <input id="print-copies" type="number" min="1" max="50" step="1" value="1">
-    </label>
-    <button id="btn-print" class="btn primary" type="button">Print label</button>
+    <div class="action-group">
+      <button id="btn-new" class="btn ghost" type="button">New</button>
+      <button id="btn-save" class="btn primary" type="button">Save draft</button>
+      <button id="btn-load" class="btn ghost" type="button">Load</button>
+      <button id="btn-export-json" class="btn ghost" type="button">Export JSON</button>
+      <button id="btn-import-json" class="btn ghost" type="button">Import JSON</button>
+      <input id="import-json-file" type="file" accept=".json,application/json" class="hidden">
+    </div>
+    <div class="action-group">
+      <button id="btn-undo" class="btn ghost" type="button" title="Undo (Ctrl/Cmd+Z)" disabled>Undo</button>
+      <button id="btn-redo" class="btn ghost" type="button" title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)" disabled>Redo</button>
+    </div>
+    <div class="action-group output-group">
+      <button id="btn-export-png" class="btn ghost" type="button">Export PNG</button>
+      <button id="btn-export-pdf" class="btn ghost" type="button">Export PDF</button>
+      <label class="copies-field">
+        <span>Copies</span>
+        <input id="print-copies" type="number" min="1" max="50" step="1" value="1">
+      </label>
+      <button id="btn-print" class="btn primary" type="button">Print label</button>
+    </div>
   </div>
 </header>
 
@@ -84,8 +93,33 @@
         <button id="add-text" class="btn small" type="button">+ Text</button>
         <button id="add-qr" class="btn small" type="button">+ QR code</button>
         <button id="add-barcode" class="btn small" type="button">+ Barcode</button>
+        <button id="add-serial" class="btn small" type="button">+ Serial</button>
+        <button id="add-date" class="btn small" type="button">+ Date</button>
       </div>
       <ul id="element-list" class="element-list"></ul>
+    </section>
+
+    <section class="section" id="batch-section">
+      <h2>Batch records (CSV)</h2>
+      <div class="batch-toolbar">
+        <button id="btn-import-csv" class="btn small" type="button">Import CSV…</button>
+        <button id="btn-clear-records" class="btn small" type="button" disabled>Clear</button>
+        <button id="btn-download-template" class="btn small" type="button" title="Download a blank CSV header template">Download CSV template</button>
+        <button id="btn-download-sample" class="btn small" type="button" title="Download a CSV with sample records">Sample CSV</button>
+      </div>
+      <input id="csv-file" type="file" accept=".csv,text/csv,text/plain" class="hidden">
+      <div id="records-empty" class="empty-state">
+        <p class="empty-title">No CSV records loaded</p>
+        <p class="empty-hint">Import a CSV with a header row, then use <span class="ph">{field}</span> placeholders in text, QR or barcode content. Records stay on this device.</p>
+      </div>
+      <div id="records-wrap" class="hidden">
+        <p id="batch-status" class="muted"></p>
+        <div id="records-meta" class="muted"></div>
+        <div class="records-scroll">
+          <table id="records-table" class="records-table"></table>
+        </div>
+        <div id="field-chips" class="field-chips"></div>
+      </div>
     </section>
 
     <section class="section" id="inspector-section">
@@ -138,6 +172,59 @@
               <option value="bold">Bold</option>
             </select>
           </label>
+          <div class="row two-col">
+            <label class="field">
+              <span>Text color</span>
+              <input id="el-color" type="color" value="#111111">
+            </label>
+            <label class="field">
+              <span>Background</span>
+              <input id="el-background" type="color" value="#ffffff">
+            </label>
+          </div>
+        </div>
+        <div id="serial-props" class="hidden">
+          <div class="row two-col">
+            <label class="field">
+              <span>Start number</span>
+              <input id="el-start-number" type="number" step="1" value="1">
+            </label>
+            <label class="field">
+              <span>Step</span>
+              <input id="el-step" type="number" step="1" value="1">
+            </label>
+          </div>
+          <div class="row two-col">
+            <label class="field">
+              <span>Digits</span>
+              <input id="el-digits" type="number" min="1" max="12" step="1" value="4">
+            </label>
+            <label class="field">
+              <span>Prefix</span>
+              <input id="el-prefix" type="text" value="SN-">
+            </label>
+          </div>
+          <label class="field">
+            <span>Suffix</span>
+            <input id="el-suffix" type="text" value="">
+          </label>
+        </div>
+        <div id="date-props" class="hidden">
+          <div class="row two-col">
+            <label class="field">
+              <span>Date format</span>
+              <select id="el-date-format">
+                <option value="YYYY-MM-DD">YYYY-MM-DD</option>
+                <option value="DD/MM/YYYY">DD/MM/YYYY</option>
+                <option value="MM/DD/YYYY">MM/DD/YYYY</option>
+                <option value="YYYY年MM月DD日">YYYY年MM月DD日</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Offset days</span>
+              <input id="el-date-offset" type="number" step="1" value="0">
+            </label>
+          </div>
         </div>
         <div id="barcode-props" class="hidden">
           <label class="field checkbox-field">
