@@ -1,4 +1,4 @@
-const CACHE = 'label-studio-mvp-v1.3.1-ui';
+const CACHE = 'label-studio-mvp-v1.3.1-ui2';
 const ASSETS = [
   './',
   './index.html',
