@@ -1,9 +1,10 @@
-const CACHE = 'label-studio-mvp-v1.3.1-ui4';
+const CACHE = 'label-studio-mvp-v1.3.1-ui5';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './css/styles.css',
+  './js/i18n.js',
   './js/app.js',
   './vendor/qrcode-generator.js',
   './vendor/code128.js',
