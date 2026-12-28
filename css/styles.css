@@ -190,11 +190,19 @@ body { display: flex; flex-direction: column; min-height: 100%; }
 
   .layout {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
     gap: 12px;
     padding: 12px 14px;
     overflow: visible;
   }
-  .panel { overflow-y: visible; }
+  .panel {
+    height: auto;
+    min-height: 0;
+    overflow-y: visible;
+  }
 
   .canvas-area { min-height: 320px; }
   .canvas-scroll { padding: 12px; }
