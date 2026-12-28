@@ -176,6 +176,54 @@ body { display: flex; flex-direction: column; min-height: 100%; }
   border-top: 1px solid var(--border); background: var(--panel);
 }
 
+/* ---------- Mobile / narrow-screen responsive layout ---------- */
+/* Tablet portrait and below: stack panel above canvas, keep controls usable. */
+@media (max-width: 900px) {
+  html, body { overflow: auto; }
+
+  .topbar { flex-wrap: wrap; gap: 10px; padding: 10px 14px; }
+  .brand h1 { font-size: 15px; }
+  .brand p { display: none; }
+  .topbar-actions { width: 100%; }
+  .action-group { flex-wrap: wrap; }
+  .action-group + .action-group { border-left: none; padding-left: 0; margin-left: 0; }
+
+  .layout {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 12px 14px;
+    overflow: visible;
+  }
+  .panel { overflow-y: visible; }
+
+  .canvas-area { min-height: 320px; }
+  .canvas-scroll { padding: 12px; }
+}
+
+/* Phone portrait: single column, compact controls, scrollable record table. */
+@media (max-width: 600px) {
+  .topbar { padding: 10px 12px; }
+  .brand { gap: 8px; }
+  .logo-mark { width: 32px; height: 32px; font-size: 17px; }
+  .brand h1 { font-size: 14px; }
+
+  .layout { padding: 10px 12px; gap: 10px; }
+
+  .btn { padding: 8px 12px; font-size: 12px; }
+  .btn.small { padding: 6px 9px; font-size: 11px; }
+
+  .two-col { grid-template-columns: 1fr; }
+  .add-row { flex-wrap: wrap; }
+  .tool-grid { grid-template-columns: 1fr 1fr; }
+
+  /* Record table scrolls horizontally instead of squeezing columns */
+  .records-scroll { overflow-x: auto; }
+  .records-table { min-width: 420px; }
+
+  .canvas-area { min-height: 280px; padding: 12px; }
+  .footer { padding: 8px 12px; font-size: 11px; }
+}
+
 /* Print styles: one label per page, no app chrome */
 @media print {
   html, body { background: #fff; height: auto; }
