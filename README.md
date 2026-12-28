@@ -98,11 +98,12 @@ Target: static-hosted PWA installable in Microsoft Store (PWABuilder packaging).
 
 ```
 label-studio-mvp/
-├── index.html                          # App shell (English UI), all v1.3 controls
+├── index.html                          # App shell (English default, Simplified Chinese via language switcher), all v1.3 controls
 ├── manifest.json                       # PWA manifest (name, version 1.3.1, icons, theme)
 ├── sw.js                               # Service Worker: versioned offline cache, old-cache cleanup
 ├── css/styles.css                      # Layout, panel, inspector, alignment/layer tools, print styles
 ├── js/app.js                           # State, history, canvas rendering, drag, templates, persistence, export
+├── js/i18n.js                          # English / Simplified Chinese dictionary and locale persistence
 ├── vendor/qrcode-generator.js          # MIT-licensed local QR encoder (Kazuhiko Arase)
 ├── vendor/code128.js                   # Self-contained Code128-B encoder (patterns from JsBarcode, MIT)
 ├── vendor/LICENSE-qrcode-generator.txt # QR encoder license text
