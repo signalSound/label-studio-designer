@@ -15,18 +15,46 @@
   const MAX_PREVIEW_ROWS = 50;
   const MAX_PREVIEW_COLS = 6;
 
+  // ---------- i18n ----------
+  // Interface strings go through the I18N dictionary; user-entered label
+  // text, prefix/suffix and CSV record values are never translated.
+  const hasI18N = typeof window !== 'undefined' && window.I18N;
+  const t = hasI18N ? window.I18N.t.bind(window.I18N) : (key, vars) => {
+    let text = key;
+    if (vars && typeof vars === 'object') {
+      Object.keys(vars).forEach((k) => {
+        text = text.replace(new RegExp('\\{' + k + '\\}', 'g'), String(vars[k] == null ? '' : vars[k]));
+      });
+    }
+    return text;
+  };
+
   // Common thermal / shipping label presets. Sizes in mm.
+  // `nameKey` resolves through i18n at render time; the fixed size tokens in
+  // the label are kept so the preset dimensions stay understandable.
+  const PRESET_KEYS = [
+    'preset.custom',
+    'preset.shippingA6',
+    'preset.shipping4x6',
+    'preset.address100x60',
+    'preset.address90x50',
+    'preset.priceTag50x30',
+    'preset.roll57x32',
+    'preset.jewelry40x30',
+    'preset.nameBadge90x55',
+    'preset.sticker60x60'
+  ];
   const PRESETS = [
-    { name: 'Custom', w: 100, h: 60 },
-    { name: 'Shipping 100 × 150 mm (A6)', w: 100, h: 150 },
-    { name: 'Shipping 102 × 152 mm (4 × 6 in)', w: 102, h: 152 },
-    { name: 'Address 100 × 60 mm', w: 100, h: 60 },
-    { name: 'Address 90 × 50 mm', w: 90, h: 50 },
-    { name: 'Small price tag 50 × 30 mm', w: 50, h: 30 },
-    { name: 'Rollo/Printer 57 × 32 mm (roll)', w: 57, h: 32 },
-    { name: 'Jewelry/label 40 × 30 mm', w: 40, h: 30 },
-    { name: 'Name badge 90 × 55 mm', w: 90, h: 55 },
-    { name: 'Square sticker 60 × 60 mm', w: 60, h: 60 }
+    { w: 100, h: 60 },
+    { w: 100, h: 150 },
+    { w: 102, h: 152 },
+    { w: 100, h: 60 },
+    { w: 90, h: 50 },
+    { w: 50, h: 30 },
+    { w: 57, h: 32 },
+    { w: 40, h: 30 },
+    { w: 90, h: 55 },
+    { w: 60, h: 60 }
   ];
 
   // ---------- State ----------
@@ -335,7 +363,7 @@
     PRESETS.forEach((p, i) => {
       const opt = document.createElement('option');
       opt.value = String(i);
-      opt.textContent = p.name;
+      opt.textContent = t(PRESET_KEYS[i]);
       els.preset.appendChild(opt);
     });
     els.preset.addEventListener('change', () => {
@@ -347,6 +375,12 @@
     });
   }
 
+  function refreshPresetOptions() {
+    Array.prototype.forEach.call(els.preset.options, (opt, i) => {
+      opt.textContent = t(PRESET_KEYS[i]);
+    });
+  }
+
   function syncSizeInputs() {
     state.widthMm = Number(els.width.value) || state.widthMm;
     state.heightMm = Number(els.height.value) || state.heightMm;
@@ -355,10 +389,12 @@
   }
 
   // ---------- Layout templates ----------
+  // Each template carries an i18n key for its display name; the sample
+  // content built by `build` is sample data and is stored like any user draft.
   const TEMPLATES = [
     {
       id: 'title-barcode',
-      name: 'Title + Barcode',
+      nameKey: 'template.titleBarcode',
       build(m, W, H) {
         const cw = W - 2 * m;
         const ch = H - 2 * m;
@@ -378,7 +414,7 @@
     },
     {
       id: 'title-qr',
-      name: 'Title + QR',
+      nameKey: 'template.titleQr',
       build(m, W, H) {
         const cw = W - 2 * m;
         const ch = H - 2 * m;
@@ -398,7 +434,7 @@
     },
     {
       id: 'address',
-      name: 'Address block',
+      nameKey: 'template.addressBlock',
       build(m, W, H) {
         const cw = W - 2 * m;
         const ch = H - 2 * m;
@@ -426,7 +462,7 @@
     },
     {
       id: 'price',
-      name: 'Price tag',
+      nameKey: 'template.priceTag',
       build(m, W, H) {
         const cw = W - 2 * m;
         const ch = H - 2 * m;
@@ -452,7 +488,7 @@
     },
     {
       id: 'shipping',
-      name: 'Shipping parcel',
+      nameKey: 'template.shippingParcel',
       build(m, W, H) {
         const cw = W - 2 * m;
         const ch = H - 2 * m;
@@ -469,7 +505,7 @@
     },
     {
       id: 'product-label',
-      name: 'Product price label',
+      nameKey: 'template.productLabel',
       build(m, W, H) {
         const cw = W - 2 * m;
         const ch = H - 2 * m;
@@ -483,7 +519,7 @@
     },
     {
       id: 'shelf-location',
-      name: 'Warehouse shelf',
+      nameKey: 'template.shelfLocation',
       build(m, W, H) {
         const cw = W - 2 * m;
         const ch = H - 2 * m;
@@ -497,7 +533,7 @@
     },
     {
       id: 'asset-tag',
-      name: 'Asset tag',
+      nameKey: 'template.assetTag',
       build(m, W, H) {
         const cw = W - 2 * m;
         const ch = H - 2 * m;
@@ -512,21 +548,28 @@
   ];
 
   function initTemplates() {
-    TEMPLATES.forEach((t) => {
+    TEMPLATES.forEach((tp) => {
       const opt = document.createElement('option');
-      opt.value = t.id;
-      opt.textContent = t.name;
+      opt.value = tp.id;
+      opt.textContent = t(tp.nameKey);
       els.template.appendChild(opt);
     });
     els.applyTemplate.addEventListener('click', applyTemplate);
   }
 
+  function refreshTemplateOptions() {
+    Array.prototype.forEach.call(els.template.options, (opt) => {
+      const tp = TEMPLATES.find((x) => x.id === opt.value);
+      if (tp) opt.textContent = t(tp.nameKey);
+    });
+  }
+
   function applyTemplate() {
-    const t = TEMPLATES.find((x) => x.id === els.template.value);
-    if (!t) return;
-    if (state.elements.length && !confirm('Replace the current elements with this layout template?')) return;
+    const tp = TEMPLATES.find((x) => x.id === els.template.value);
+    if (!tp) return;
+    if (state.elements.length && !confirm(t('confirm.applyTemplate'))) return;
     pushHistory();
-    state.elements = t.build(state.marginMm, state.widthMm, state.heightMm)
+    state.elements = tp.build(state.marginMm, state.widthMm, state.heightMm)
       .map((e) => normalizeElement(Object.assign(e, { id: uid() })));
     state.selectedId = state.elements.length ? state.elements[0].id : null;
     render();
@@ -747,7 +790,7 @@
       ctx.strokeRect(x, y, wPx, hPx);
       ctx.fillStyle = '#d64545';
       ctx.font = '11px sans-serif';
-      ctx.fillText('QR error', x + 4, y + hPx / 2);
+      ctx.fillText(t('error.qr'), x + 4, y + hPx / 2);
     }
   }
 
@@ -757,7 +800,7 @@
     try {
       result = code128.encode(el.content || '');
     } catch (err) {
-      result = { valid: false, error: 'Barcode error: ' + err.message };
+      result = { valid: false, error: t('error.barcodePrefix', { msg: err.message }) };
     }
     if (!result.valid) {
       target.strokeStyle = '#d64545';
@@ -766,7 +809,7 @@
       target.fillStyle = '#d64545';
       target.font = '11px sans-serif';
       target.textBaseline = 'top';
-      target.fillText(result.error || 'Barcode error', x + 4, y + h / 2 - 6);
+      target.fillText(result.error || t('error.barcode'), x + 4, y + h / 2 - 6);
       return;
     }
 
@@ -799,11 +842,11 @@
 
   // ---------- Element list ----------
   function kindLabel(kind) {
-    if (kind === 'qr') return 'QR';
-    if (kind === 'barcode') return 'Barcode';
-    if (kind === 'serial') return 'Serial';
-    if (kind === 'date') return 'Date';
-    return 'Text';
+    if (kind === 'qr') return t('kind.qr');
+    if (kind === 'barcode') return t('kind.barcode');
+    if (kind === 'serial') return t('kind.serial');
+    if (kind === 'date') return t('kind.date');
+    return t('kind.text');
   }
 
   function renderElementList() {
@@ -816,7 +859,7 @@
       kind.textContent = kindLabel(el.kind);
       const label = document.createElement('span');
       label.className = 'el-label';
-      label.textContent = elementText(el) || '(empty)';
+      label.textContent = elementText(el) || t('element.empty');
       li.appendChild(kind);
       li.appendChild(label);
       li.addEventListener('click', () => { state.selectedId = el.id; render(); });
@@ -1018,7 +1061,7 @@
   }
 
   function applyDraftData(data, fromFile) {
-    if (!data || typeof data !== 'object') throw new Error('Invalid draft file.');
+    if (!data || typeof data !== 'object') throw new Error(t('error.invalidDraft'));
     state.widthMm = Number(data.widthMm) || 100;
     state.heightMm = Number(data.heightMm) || 60;
     state.marginMm = Number(data.marginMm) || 3;
@@ -1035,12 +1078,12 @@
     els.margin.value = state.marginMm;
     els.dpi.value = state.dpi;
     render();
-    flash(fromFile ? 'JSON draft imported.' : 'Draft loaded.');
+    flash(fromFile ? t('toast.jsonImported') : t('toast.draftLoaded'));
   }
 
   function saveDraft() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(draftPayload()));
-    flash('Draft saved locally.');
+    flash(t('toast.draftSaved'));
   }
 
   function loadDraft() {
@@ -1052,13 +1095,13 @@
         if (raw) { migrated = true; break; }
       }
     }
-    if (!raw) { flash('No saved draft found.'); return; }
+    if (!raw) { flash(t('toast.noDraft')); return; }
     try {
       const data = JSON.parse(raw);
       applyDraftData(data, false);
       if (migrated) localStorage.setItem(STORAGE_KEY, raw);
     } catch (err) {
-      flash('Could not load draft: ' + err.message);
+      flash(t('toast.loadDraftFailed', { msg: err.message }));
     }
   }
 
@@ -1073,7 +1116,7 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    flash('Draft JSON exported.');
+    flash(t('toast.jsonExported'));
   }
 
   function importDraftJson(file) {
@@ -1084,14 +1127,14 @@
         pushHistory();
         applyDraftData(JSON.parse(String(reader.result || '')), true);
       } catch (err) {
-        flash('Could not import JSON: ' + err.message);
+        flash(t('toast.importJsonFailed', { msg: err.message }));
       }
     };
     reader.readAsText(file);
   }
 
   function newDraft() {
-    if (!confirm('Start a new blank label? Unsaved changes will be lost.')) return;
+    if (!confirm(t('confirm.newDraft'))) return;
     pushHistory();
     state.elements = []; state.selectedId = null; state.nextId = 1;
     state.records = []; state.recordHeaders = [];
@@ -1115,9 +1158,9 @@
     els.recordsWrap.classList.remove('hidden');
     const active = activeRecords();
     const totalLabels = active.reduce((sum, r) => sum + clampCopies(r.copies), 0);
-    els.batchStatus.textContent = active.length + ' of ' + count + ' record(s) selected; row Copies sets how many labels each record produces (' + totalLabels + ' label(s) total).';
-    els.recordsMeta.textContent = 'Columns: ' + state.recordHeaders.join(', ') +
-      (state.records.length > MAX_PREVIEW_ROWS ? ' · showing first ' + MAX_PREVIEW_ROWS + ' rows' : '');
+    els.batchStatus.textContent = t('batch.status', { active: active.length, total: count, labels: totalLabels });
+    const more = state.records.length > MAX_PREVIEW_ROWS ? t('batch.meta.more', { n: MAX_PREVIEW_ROWS }) : '';
+    els.recordsMeta.textContent = t('batch.meta', { headers: state.recordHeaders.join(', '), more: more });
 
     state.recordHeaders.forEach((h) => {
       const chip = document.createElement('span');
@@ -1137,7 +1180,7 @@
     const headChkCell = document.createElement('th');
     const headChk = document.createElement('input');
     headChk.type = 'checkbox';
-    headChk.title = 'Select all records';
+    headChk.title = t('batch.title.selectAll');
     headChk.checked = allSelected;
     headChk.indeterminate = !allSelected && someSelected;
     headChk.addEventListener('change', () => {
@@ -1147,8 +1190,8 @@
     headChkCell.appendChild(headChk);
     thead.appendChild(headChkCell);
     const copiesHead = document.createElement('th');
-    copiesHead.textContent = 'Copies';
-    copiesHead.title = 'Labels produced for this record (1–50)';
+    copiesHead.textContent = t('batch.col.copies');
+    copiesHead.title = t('batch.title.copiesCol');
     thead.appendChild(copiesHead);
     cols.forEach((h) => {
       const th = document.createElement('th');
@@ -1162,7 +1205,7 @@
       const chkCell = document.createElement('td');
       const chk = document.createElement('input');
       chk.type = 'checkbox';
-      chk.title = 'Include this record in batch output';
+      chk.title = t('batch.title.rowCopies');
       chk.checked = rec.selected;
       chk.addEventListener('change', () => {
         rec.selected = chk.checked;
@@ -1178,7 +1221,7 @@
       copiesInput.max = '50';
       copiesInput.step = '1';
       copiesInput.className = 'row-copies';
-      copiesInput.title = 'Copies for this record (1–50)';
+      copiesInput.title = t('batch.title.rowCopiesInput');
       copiesInput.value = clampCopies(rec.copies);
       copiesInput.addEventListener('change', () => {
         rec.copies = clampCopies(copiesInput.value);
@@ -1221,14 +1264,14 @@
     reader.onload = () => {
       try {
         const parsed = parseCsv(decodeCsvBytes(reader.result));
-        if (!parsed.headers.length) { flash('CSV has no header row.'); return; }
+        if (!parsed.headers.length) { flash(t('toast.csvNoHeader')); return; }
         state.recordHeaders = parsed.headers;
         state.records = parsed.records;
         renderRecordsPanel();
         render();
-        flash('Loaded ' + state.records.length + ' record(s) from CSV.');
+        flash(t('toast.csvLoaded', { count: state.records.length }));
       } catch (err) {
-        flash('Could not read CSV: ' + err.message);
+        flash(t('toast.csvReadFailed', { msg: err.message }));
       }
     };
     reader.readAsArrayBuffer(file);
@@ -1239,7 +1282,7 @@
     state.recordHeaders = [];
     renderRecordsPanel();
     render();
-    flash('Batch records cleared.');
+    flash(t('toast.recordsCleared'));
   }
 
   // ---------- Export / Print ----------
@@ -1345,7 +1388,7 @@
   function exportPdf() {
     preparePrint();
     window.print();
-    flash('In the print dialog, choose "Save as PDF" as the destination.');
+    flash(t('toast.pdfHint'));
   }
 
   function timestamp() {
@@ -1394,7 +1437,7 @@
     if (state.records.length) { exportBatchPng(); return; }
     const off = renderPrintCanvas(null, 0);
     off.toBlob((blob) => {
-      if (!blob) { flash('PNG export failed.'); return; }
+      if (!blob) { flash(t('toast.pngFailed')); return; }
       downloadBlob(blob, 'label-' + timestamp() + '.png');
     }, 'image/png');
   }
@@ -1411,7 +1454,7 @@
     });
     const total = entries.length;
     const next = (index) => {
-      if (index >= total) { flash('Exported ' + total + ' PNG labels.'); return; }
+      if (index >= total) { flash(t('toast.pngBatchExported', { count: total })); return; }
       const off = renderPrintCanvas(entries[index].fields, index);
       off.toBlob((blob) => {
         if (blob) {
@@ -1441,11 +1484,28 @@
   }
 
   // ---------- Wiring ----------
+  function bindLanguageSwitcher() {
+    const langSelect = $('lang-select');
+    if (!langSelect || !hasI18N) return;
+    langSelect.value = window.I18N.getLocale();
+    langSelect.addEventListener('change', () => {
+      const locale = window.I18N.setLocale(langSelect.value);
+      langSelect.value = locale;
+      window.I18N.applyStatic(document);
+      refreshPresetOptions();
+      refreshTemplateOptions();
+      renderRecordsPanel();
+      render();
+    });
+  }
+
   function init() {
     initPresets();
     initTemplates();
     bindInspector();
     initPointer();
+    bindLanguageSwitcher();
+    if (hasI18N) window.I18N.applyStatic(document);
 
     $('add-text').addEventListener('click', () => addElement('text'));
     $('add-qr').addEventListener('click', () => addElement('qr'));
